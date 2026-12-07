@@ -1,0 +1,60 @@
+name: Build wx-cli (linux/amd64)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'wx-cli/**'
+      - '.github/workflows/build-wx-cli-amd64.yml'
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-amd64:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build wx-cli runtime image (linux/amd64)
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            -f wx-cli/docker/Dockerfile \
+            -t wx-cli:amd64 \
+            wx-cli
+
+      - name: Extract binary and verify
+        run: |
+          mkdir -p dist
+          cid=$(docker create wx-cli:amd64)
+          docker cp "$cid:/usr/local/bin/wx-cli" dist/wx-cli-linux-amd64
+          docker rm "$cid"
+          chmod +x dist/wx-cli-linux-amd64
+          ./dist/wx-cli-linux-amd64 --version
+          (cd dist && sha256sum wx-cli-linux-amd64 > wx-cli-linux-amd64.sha256)
+          tar -czf dist/wx-cli-linux-amd64.tar.gz -C dist wx-cli-linux-amd64 wx-cli-linux-amd64.sha256
+          ls -lh dist/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wx-cli-linux-amd64
+          path: |
+            dist/wx-cli-linux-amd64.tar.gz
+            dist/wx-cli-linux-amd64.sha256
+
+      - name: Publish to GitHub Release (rolling tag)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="wx-cli-amd64-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/wx-cli-linux-amd64.tar.gz dist/wx-cli-linux-amd64.sha256 --clobber
+          else
+            gh release create "$TAG" dist/wx-cli-linux-amd64.tar.gz dist/wx-cli-linux-amd64.sha256 \
+              --title "wx-cli linux/amd64 (latest)" \
+              --notes "Automated linux/amd64 build of wx-cli from wx-cli/docker/Dockerfile (Debian Bookworm glibc compatible)."
+          fi
